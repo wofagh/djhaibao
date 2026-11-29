@@ -4,4 +4,8 @@
 
 设计目标：播放器连接来源端网关；网关以账号密码访问配置的 WebDAV，媒体数据不经 DJ 海报主服务器。仅处理 GET/HEAD，转发 Range；签名链接是可复用的持有者凭证，有效期内泄露即可被使用。链接包含可解码的媒体相对路径，不应写入日志。签名密钥不应出现在 URL、日志或客户端配置中。默认上游应使用可信 HTTPS；本机回环地址允许 HTTP。正式部署时网关对外也必须使用可信 HTTPS。
 
-当前测试使用模拟 Basic Auth 上游，不代表真实 GoWebDav 兼容。不要开放公网或替换现有服务。
+除了模拟服务器，联调测试还可通过环境变量 `DJ_TEST_GOWEBDAV` 指向独立构建的 GoWebDav 二进制。已选用 iStore 软件包源码清单所引用的 [1715173329/gowebdav v0.0.3](https://github.com/linkease/istore-packages/blob/main/gowebdav/Makefile)，并验证源码包 SHA-256；通过临时只读目录和测试账号进行联调。该测试不代表用户设备上的 iStoreOS、具体版本或浏览器已验证。测试二进制和源码不包含在本仓库内。不要开放公网或替换现有服务。
+
+```sh
+DJ_TEST_GOWEBDAV=/path/to/isolated/test/gowebdav go test -race ./internal/gateway
+```
