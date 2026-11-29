@@ -1,0 +1,8 @@
+{
+  "listen": "127.0.0.1:8096",
+  "data_dir": "./data",
+  "libraries": [
+    {"id":"local", "name":"本地电影", "type":"local", "root":"/mnt/media"},
+    {"id":"remote", "name":"异地电影", "type":"webdav", "root":"https://dav.example.com/media/", "username_env":"DAV_USER", "password_env":"DAV_PASSWORD"}
+  ]
+}
