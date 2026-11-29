@@ -9,5 +9,6 @@ jobs:
         with:
           go-version: '1.23.x'
       - run: go test -race ./...
+      - run: sh tests/bootstrap_test.sh
       - run: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/djhaibao
       - run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/djhaibao

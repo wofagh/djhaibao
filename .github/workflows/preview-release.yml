@@ -1,0 +1,42 @@
+name: Preview installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cmd/**'
+      - 'internal/**'
+      - 'go.mod'
+      - '.github/workflows/preview-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: preview-release
+  cancel-in-progress: false
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+      - run: go test ./...
+      - run: sh tests/bootstrap_test.sh
+      - name: Build static Linux binaries
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/djhaibao-linux-amd64 ./cmd/djhaibao
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/djhaibao-linux-arm64 ./cmd/djhaibao
+          (cd dist && sha256sum djhaibao-linux-amd64 djhaibao-linux-arm64 > SHA256SUMS)
+      - name: Publish preview assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Development preview, not for production. Built from commit ${GITHUB_SHA}."
+          if gh release view preview >/dev/null 2>&1; then
+            gh release upload preview dist/djhaibao-linux-amd64 dist/djhaibao-linux-arm64 dist/SHA256SUMS --clobber
+            gh release edit preview --notes "$notes" --prerelease
+          else
+            gh release create preview dist/djhaibao-linux-amd64 dist/djhaibao-linux-arm64 dist/SHA256SUMS --target "$GITHUB_SHA" --title 'Development preview' --notes "$notes" --prerelease
+          fi
