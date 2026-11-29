@@ -28,6 +28,8 @@ var indexHTML []byte
 type Config struct {
 	Listen    string    `json:"listen"`
 	DataDir   string    `json:"data_dir"`
+	TLSCert   string    `json:"tls_cert,omitempty"`
+	TLSKey    string    `json:"tls_key,omitempty"`
 	Libraries []Library `json:"libraries"`
 }
 type Library struct {
