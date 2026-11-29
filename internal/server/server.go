@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/wofagh/djhaibao/internal/gateway"
 )
 
 //go:embed web/index.html
@@ -33,12 +36,15 @@ type Config struct {
 	Libraries []Library `json:"libraries"`
 }
 type Library struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Root        string `json:"root"`
-	UsernameEnv string `json:"username_env,omitempty"`
-	PasswordEnv string `json:"password_env,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Root          string `json:"root"`
+	UsernameEnv   string `json:"username_env,omitempty"`
+	PasswordEnv   string `json:"password_env,omitempty"`
+	GatewayURL    string `json:"gateway_url,omitempty"`
+	GatewayKeyEnv string `json:"gateway_key_env,omitempty"`
+	gatewayKey    []byte
 }
 type Item struct {
 	ID           string `json:"id"`
@@ -106,6 +112,21 @@ func New(cfg Config, password string) (*App, error) {
 				return nil, fmt.Errorf("WebDAV library %s credentials are missing", l.ID)
 			}
 			l.Root = strings.TrimRight(u.String(), "/") + "/"
+			if (l.GatewayURL == "") != (l.GatewayKeyEnv == "") {
+				return nil, fmt.Errorf("gateway URL and key must both be configured for library %s", l.ID)
+			}
+			if l.GatewayURL != "" {
+				base, err := url.Parse(l.GatewayURL)
+				if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Path != "" && base.Path != "/") {
+					return nil, fmt.Errorf("invalid HTTPS gateway URL for library %s", l.ID)
+				}
+				key, err := base64.RawURLEncoding.DecodeString(os.Getenv(l.GatewayKeyEnv))
+				if err != nil || len(key) < 32 {
+					return nil, fmt.Errorf("invalid gateway key for library %s", l.ID)
+				}
+				l.GatewayURL = strings.TrimRight(base.String(), "/")
+				l.gatewayKey = key
+			}
 		default:
 			return nil, fmt.Errorf("unsupported library type: %s", l.Type)
 		}
@@ -412,6 +433,16 @@ func (a *App) play(w http.ResponseWriter, id string, transcode bool) {
 		return
 	}
 	if l.Type == "webdav" && !force && !i.Proxy {
+		if l.GatewayURL != "" {
+			now := time.Now()
+			token, err := gateway.Sign(l.gatewayKey, i.RelativePath, now.Add(6*time.Hour), now)
+			if err != nil {
+				apiError(w, 500, "cannot create direct playback link")
+				return
+			}
+			writeJSON(w, 200, map[string]string{"url": l.GatewayURL + "/v1/media/" + token, "mode": "direct"})
+			return
+		}
 		if os.Getenv(l.UsernameEnv) != "" || os.Getenv(l.PasswordEnv) != "" {
 			apiError(w, 409, "authenticated WebDAV direct playback is not yet supported; enable forwarding")
 			return
