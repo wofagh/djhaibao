@@ -63,9 +63,10 @@ type storedItem struct {
 	Proxy        bool   `json:"proxy"`
 }
 type state struct {
-	ForceProxy     bool         `json:"force_proxy"`
-	AllowTranscode bool         `json:"allow_transcode"`
-	Items          []storedItem `json:"items"`
+	ForceProxy     bool            `json:"force_proxy"`
+	AllowTranscode bool            `json:"allow_transcode"`
+	Items          []storedItem    `json:"items"`
+	GatewayEnabled map[string]bool `json:"gateway_enabled,omitempty"`
 }
 type App struct {
 	cfg      Config
@@ -233,6 +234,15 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Unlock()
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	case strings.HasPrefix(r.URL.Path, "/api/libraries/") && strings.HasSuffix(r.URL.Path, "/gateway") && r.Method == "POST":
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/libraries/"), "/gateway")
+		var v struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decode(w, r, &v) {
+			return
+		}
+		a.setGateway(w, id, v.Enabled)
 	case strings.HasPrefix(r.URL.Path, "/api/items/") && strings.HasSuffix(r.URL.Path, "/proxy") && r.Method == "POST":
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/items/"), "/proxy")
 		var v struct {
@@ -288,12 +298,43 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func (a *App) publicLibraries() []map[string]string {
-	out := []map[string]string{}
+
+// Caller holds a.mu for reading.
+func (a *App) publicLibraries() []map[string]any {
+	out := []map[string]any{}
 	for _, l := range a.cfg.Libraries {
-		out = append(out, map[string]string{"id": l.ID, "name": l.Name, "type": l.Type})
+		out = append(out, map[string]any{"id": l.ID, "name": l.Name, "type": l.Type,
+			"gateway_available": l.Type == "webdav" && l.GatewayURL != "", "gateway_enabled": l.GatewayURL != "" && a.state.GatewayEnabled[l.ID]})
 	}
 	return out
+}
+func (a *App) setGateway(w http.ResponseWriter, id string, enabled bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	l, ok := a.library(id)
+	if !ok || l.Type != "webdav" {
+		apiError(w, 404, "WebDAV library not found")
+		return
+	}
+	if enabled && l.GatewayURL == "" {
+		apiError(w, 409, "direct gateway is not configured")
+		return
+	}
+	if a.state.GatewayEnabled == nil {
+		a.state.GatewayEnabled = make(map[string]bool)
+	}
+	old, existed := a.state.GatewayEnabled[id]
+	a.state.GatewayEnabled[id] = enabled
+	if err := a.saveLocked(); err != nil {
+		if existed {
+			a.state.GatewayEnabled[id] = old
+		} else {
+			delete(a.state.GatewayEnabled, id)
+		}
+		apiError(w, 500, "cannot save gateway setting")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 func (a *App) itemsLocked() []Item {
 	out := make([]Item, 0, len(a.state.Items))
@@ -422,7 +463,7 @@ func (a *App) play(w http.ResponseWriter, id string, transcode bool) {
 		return
 	}
 	a.mu.RLock()
-	force, allow := a.state.ForceProxy, a.state.AllowTranscode
+	force, allow, gatewayEnabled := a.state.ForceProxy, a.state.AllowTranscode, a.state.GatewayEnabled[i.LibraryID]
 	a.mu.RUnlock()
 	if transcode {
 		if !allow {
@@ -433,7 +474,7 @@ func (a *App) play(w http.ResponseWriter, id string, transcode bool) {
 		return
 	}
 	if l.Type == "webdav" && !force && !i.Proxy {
-		if l.GatewayURL != "" {
+		if l.GatewayURL != "" && gatewayEnabled {
 			now := time.Now()
 			token, err := gateway.Sign(l.gatewayKey, i.RelativePath, now.Add(6*time.Hour), now)
 			if err != nil {

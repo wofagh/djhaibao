@@ -81,6 +81,13 @@ func TestPlaybackThroughRealGoWebDAVGateway(t *testing.T) {
 		t.Fatalf("scan %d %s %+v", result.Code, result.Body, a.state.Items)
 	}
 	id := a.state.Items[0].ID
+	// A configured gateway is disabled until an administrator enables it.
+	if w := request(a, "POST", "/api/items/"+id+"/play", `{"transcode":false}`); w.Code != 409 {
+		t.Fatalf("default gateway state: %d %s", w.Code, w.Body)
+	}
+	if w := request(a, "POST", "/api/libraries/remote/gateway", `{"enabled":true}`); w.Code != 200 {
+		t.Fatalf("enable gateway: %d %s", w.Code, w.Body)
+	}
 	result = request(a, "POST", "/api/items/"+id+"/play", `{"transcode":false}`)
 	if result.Code != 200 {
 		t.Fatalf("play: %d %s", result.Code, result.Body)
